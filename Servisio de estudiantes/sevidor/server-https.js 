@@ -1,0 +1,364 @@
+
+const express = require('express');
+const bodyParser = require('body-parser');
+const cors = require('cors');
+const { v4: uuidv4 } = require('uuid');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+
+const app = express();
+const HTTP_PORT = process.env.HTTP_PORT || 3000;
+const HTTPS_PORT = process.env.HTTPS_PORT || 3443;
+
+// Middleware
+app.use(cors());
+app.use(bodyParser.json());
+app.use(bodyParser.urlencoded({ extended: true }));
+
+// Base de datos en memoria (misma que antes)
+let estudiantes = [
+  {
+    id: '1',
+    identificacion: '2021001',
+    nombre: 'María',
+    apellido: 'González',
+    email: 'maria@universidad.edu',
+    edad: 20,
+    materias: ['MAT101', 'FIS101']
+  },
+  {
+    id: '2',
+    identificacion: '2021002',
+    nombre: 'Carlos',
+    apellido: 'López',
+    email: 'carlos@universidad.edu',
+    edad: 22,
+    materias: ['MAT101', 'QUI101']
+  },
+  {
+    id: '3',
+    identificacion: '2021003',
+    nombre: 'Ana',
+    apellido: 'Martínez',
+    email: 'ana@universidad.edu',
+    edad: 21,
+    materias: ['FIS101', 'PRO101']
+  }
+];
+
+let materias = [
+  {
+    codigo: 'MAT101',
+    nombre: 'Matemáticas Básicas',
+    creditos: 4,
+    profesor: 'Dr. Pérez'
+  },
+  {
+    codigo: 'FIS101',
+    nombre: 'Física General',
+    creditos: 3,
+    profesor: 'Dra. Rodríguez'
+  },
+  {
+    codigo: 'QUI101',
+    nombre: 'Química Orgánica',
+    creditos: 3,
+    profesor: 'Dr. Hernández'
+  },
+  {
+    codigo: 'PRO101',
+    nombre: 'Programación I',
+    creditos: 4,
+    profesor: 'Ing. García'
+  },
+  {
+    codigo: 'HIS101',
+    nombre: 'Historia Universal',
+    creditos: 2,
+    profesor: 'Lic. Martínez'
+  }
+];
+
+// ==================== RUTAS (IGUAL QUE ANTES) ====================
+
+// 1. Servicio para consultar todos los estudiantes
+app.get('/estudiantes', (req, res) => {
+  console.log('📋 Consultando todos los estudiantes');
+  res.json({
+    success: true,
+    message: 'Lista de estudiantes obtenida exitosamente',
+    data: estudiantes,
+    count: estudiantes.length,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// 2. Servicio para consultar estudiantes con filtro de identificación
+app.get('/estudiantes/identificacion/:identificacion', (req, res) => {
+  const { identificacion } = req.params;
+  console.log(`🔍 Buscando estudiante con identificación: ${identificacion}`);
+  
+  const estudiante = estudiantes.find(est => est.identificacion === identificacion);
+  
+  if (!estudiante) {
+    return res.status(404).json({
+      success: false,
+      message: `Estudiante con identificación ${identificacion} no encontrado`,
+      data: null
+    });
+  }
+  
+  res.json({
+    success: true,
+    message: 'Estudiante encontrado exitosamente',
+    data: estudiante
+  });
+});
+
+// 3. Servicio para consultar estudiantes con sus materias (detalladas)
+app.get('/estudiantes/con-materias', (req, res) => {
+  console.log('📚 Consultando estudiantes con información detallada de materias');
+  
+  const estudiantesConMaterias = estudiantes.map(estudiante => {
+    const materiasDetalladas = estudiante.materias.map(codigoMateria => {
+      return materias.find(materia => materia.codigo === codigoMateria);
+    }).filter(materia => materia !== undefined);
+    
+    return {
+      ...estudiante,
+      materiasDetalladas: materiasDetalladas
+    };
+  });
+  
+  res.json({
+    success: true,
+    message: 'Estudiantes con materias detalladas obtenidos exitosamente',
+    data: estudiantesConMaterias,
+    count: estudiantesConMaterias.length
+  });
+});
+
+// Servicio adicional: Consultar estudiante específico con sus materias detalladas
+app.get('/estudiantes/con-materias/identificacion/:identificacion', (req, res) => {
+  const { identificacion } = req.params;
+  console.log(`🔍 Buscando estudiante ${identificacion} con materias detalladas`);
+  
+  const estudiante = estudiantes.find(est => est.identificacion === identificacion);
+  
+  if (!estudiante) {
+    return res.status(404).json({
+      success: false,
+      message: `Estudiante con identificación ${identificacion} no encontrado`,
+      data: null
+    });
+  }
+  
+  const materiasDetalladas = estudiante.materias.map(codigoMateria => {
+    return materias.find(materia => materia.codigo === codigoMateria);
+  }).filter(materia => materia !== undefined);
+  
+  const estudianteConMaterias = {
+    ...estudiante,
+    materiasDetalladas: materiasDetalladas
+  };
+  
+  res.json({
+    success: true,
+    message: 'Estudiante con materias detalladas encontrado exitosamente',
+    data: estudianteConMaterias
+  });
+});
+
+// 4. Bonus: Servicio para insertar información de estudiante
+app.post('/estudiantes', (req, res) => {
+  const { identificacion, nombre, apellido, email, edad, materias: materiasEstudiante = [] } = req.body;
+  
+  console.log('🆕 Intentando crear nuevo estudiante:', { identificacion, nombre, apellido });
+  
+  // Validaciones básicas
+  if (!identificacion || !nombre || !apellido || !email) {
+    return res.status(400).json({
+      success: false,
+      message: 'Faltan campos obligatorios: identificacion, nombre, apellido, email'
+    });
+  }
+  
+  // Verificar si ya existe un estudiante con esa identificación
+  const estudianteExistente = estudiantes.find(est => est.identificacion === identificacion);
+  if (estudianteExistente) {
+    return res.status(409).json({
+      success: false,
+      message: 'Ya existe un estudiante con esta identificación'
+    });
+  }
+  
+  // Validar que las materias existan
+  for (const codigoMateria of materiasEstudiante) {
+    const materiaExistente = materias.find(m => m.codigo === codigoMateria);
+    if (!materiaExistente) {
+      return res.status(400).json({
+        success: false,
+        message: `La materia con código ${codigoMateria} no existe`,
+        materiasDisponibles: materias.map(m => m.codigo)
+      });
+    }
+  }
+  
+  // Crear nuevo estudiante
+  const nuevoEstudiante = {
+    id: uuidv4(),
+    identificacion,
+    nombre,
+    apellido,
+    email,
+    edad: edad || null,
+    materias: materiasEstudiante
+  };
+  
+  estudiantes.push(nuevoEstudiante);
+  
+  console.log('✅ Estudiante creado exitosamente:', nuevoEstudiante.id);
+  
+  res.status(201).json({
+    success: true,
+    message: 'Estudiante creado exitosamente',
+    data: nuevoEstudiante
+  });
+});
+
+// Servicios adicionales para materias
+app.get('/materias', (req, res) => {
+  console.log('📖 Consultando todas las materias');
+  res.json({
+    success: true,
+    message: 'Lista de materias obtenida exitosamente',
+    data: materias,
+    count: materias.length
+  });
+});
+
+app.get('/materias/:codigo', (req, res) => {
+  const { codigo } = req.params;
+  console.log(`🔍 Buscando materia: ${codigo}`);
+  
+  const materia = materias.find(m => m.codigo === codigo);
+  
+  if (!materia) {
+    return res.status(404).json({
+      success: false,
+      message: `Materia con código ${codigo} no encontrada`
+    });
+  }
+  
+  const estudiantesEnMateria = estudiantes.filter(est => 
+    est.materias.includes(codigo)
+  );
+  
+  res.json({
+    success: true,
+    message: 'Materia encontrada exitosamente',
+    data: {
+      ...materia,
+      estudiantesInscritos: estudiantesEnMateria.length,
+      listaEstudiantes: estudiantesEnMateria.map(est => ({
+        id: est.id,
+        identificacion: est.identificacion,
+        nombreCompleto: `${est.nombre} ${est.apellido}`,
+        email: est.email
+      }))
+    }
+  });
+});
+
+// Ruta de salud del servicio
+app.get('/health', (req, res) => {
+  res.json({
+    success: true,
+    message: 'Servicio de estudiantes funcionando correctamente',
+    timestamp: new Date().toISOString(),
+    totalEstudiantes: estudiantes.length,
+    totalMaterias: materias.length,
+    status: 'OK',
+    protocol: req.protocol,
+    secure: req.secure
+  });
+});
+
+// Ruta de información
+app.get('/', (req, res) => {
+  res.json({
+    message: '🎓 Servicio de Gestión de Estudiantes - HTTPS API',
+    version: '1.0.0',
+    timestamp: new Date().toISOString(),
+    protocol: req.protocol,
+    secure: req.secure,
+    endpoints: {
+      estudiantes: {
+        todos: `${req.protocol}://${req.get('host')}/estudiantes`,
+        porIdentificacion: `${req.protocol}://${req.get('host')}/estudiantes/identificacion/:id`,
+        conMaterias: `${req.protocol}://${req.get('host')}/estudiantes/con-materias`,
+        crear: `${req.protocol}://${req.get('host')}/estudiantes`
+      },
+      materias: {
+        todas: `${req.protocol}://${req.get('host')}/materias`,
+        porCodigo: `${req.protocol}://${req.get('host')}/materias/:codigo`
+      },
+      salud: `${req.protocol}://${req.get('host')}/health`
+    },
+    urls: {
+      http: `http://localhost:${HTTP_PORT}`,
+      https: `https://localhost:${HTTPS_PORT}`
+    }
+  });
+});
+
+// Manejo de rutas no encontradas
+app.use('*', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: 'Ruta no encontrada'
+  });
+});
+
+// ==================== CONFIGURACIÓN HTTPS ====================
+
+// Configurar HTTPS
+const httpsOptions = {
+  key: fs.readFileSync(path.join(__dirname, 'certs', 'private-key.pem')),
+  cert: fs.readFileSync(path.join(__dirname, 'certs', 'certificate.pem')),
+  // Para desarrollo, aceptar certificados autofirmados
+  rejectUnauthorized: false
+};
+
+// Crear servidor HTTPS
+const httpsServer = https.createServer(httpsOptions, app);
+
+// Iniciar servidor HTTPS
+httpsServer.listen(HTTPS_PORT, () => {
+  console.log('\n' + '='.repeat(70));
+  console.log('🔒 Servidor de Estudiantes HTTPS - INICIADO');
+  console.log('='.repeat(70));
+  console.log(`📡 Servidor HTTPS corriendo en: https://localhost:${HTTPS_PORT}`);
+  console.log(`📊 Estudiantes registrados: ${estudiantes.length}`);
+  console.log(`📖 Materias disponibles: ${materias.length}`);
+  console.log(`🔐 Protocolo: HTTPS (Secure)`);
+  console.log(`⏰ Iniciado en: ${new Date().toLocaleString()}`);
+  console.log('='.repeat(70));
+  console.log('\n⚠️  IMPORTANTE: Este usa certificados autofirmados para desarrollo.');
+  console.log('   El navegador mostrará una advertencia de seguridad.');
+  console.log('   En producción, usa certificados de una autoridad certificada.');
+  console.log('='.repeat(70) + '\n');
+});
+
+// También iniciar servidor HTTP que redirige a HTTPS
+const http = require('http');
+const httpApp = express();
+
+httpApp.use((req, res) => {
+  res.redirect(`https://localhost:${HTTPS_PORT}${req.url}`);
+});
+
+http.createServer(httpApp).listen(HTTP_PORT, () => {
+  console.log(`📡 Servidor HTTP redirigiendo a HTTPS: http://localhost:${HTTP_PORT}`);
+});
